@@ -1,0 +1,27 @@
+window { background: #17171e; color:#f0edf6; font-family:"Inter","Noto Sans",sans-serif; font-size:14px; }
+.rail {background:#121218;border-right:1px solid #31313a;padding:25px 14px 20px;}
+.main {padding:27px 30px 18px;}
+.brand {font-weight:750;font-size:18px;letter-spacing:-0.7px;}
+.mark {background:#bdacf0;color:#261c39;border-radius:9px;font-size:23px;padding:0 7px;}
+.eyebrow {color:#a6a1b6;letter-spacing:1.8px;font-weight:700;font-size:10px;padding:3px 1px;}
+.title {font-size:37px;font-weight:800;letter-spacing:-1.7px;}
+.section {font-size:17px;font-weight:650;}
+.muted,.status {color:#afaaba;font-size:13px;}
+.status {border-top:1px solid #34323e;padding-top:12px;}
+.error {color:#ffada8;}
+.card {background:#212129;border:1px solid #393742;border-radius:14px;padding:18px;}
+button,combobox button,spinbutton {background:#302e39;color:#f1edf8;border:1px solid #484451;border-radius:8px;box-shadow:none;text-shadow:none;padding:7px 12px;}
+button:hover {background:#413d4e;}
+button:disabled {color:#888391;background:#2b2a32;border-color:#38363f;}
+button.nav {background:transparent;border-color:transparent;padding:9px 11px;}
+button.nav:hover {background:#22212b;}
+button.selected {background:#312b40;border-color:#443852;color:#d4bdfa;}
+button.accent {background:#c8acf7;color:#281b38;font-weight:650;border-color:#c8acf7;}
+button.accent:disabled {background:#3c3647;color:#aaa0b8;border-color:#50475d;}
+button.usb {background:#2b3332;color:#bddecb;border-color:#43574d;}
+.keybadge {background:#343040;border:1px solid #625571;padding:8px 13px;border-radius:7px;font-weight:700;color:#dbc3ff;}
+.screenpreview {background:#12191c;color:#abd6c0;border:6px solid #37373f;border-radius:12px;font-size:29px;padding:48px;}
+scale highlight {background:#bb9de8;} scrollbar slider {background:#565260;}
+.main {background:#17171e;}
+scrollbar slider {min-width:5px;min-height:5px;}
+scale slider {min-width:14px;min-height:14px;}

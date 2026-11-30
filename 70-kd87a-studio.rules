@@ -1,0 +1,8 @@
+# Dark Project KD87A and detachable Numpad, active local desktop session.
+SUBSYSTEM!="hidraw", GOTO="kd87a_end"
+ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="8009", ATTRS{product}=="DP-KD-87A-000101-GMS", ENV{KD87A_STUDIO}="1"
+ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="8009", ATTRS{product}=="DP-KD-87A-000101-GAM", ENV{KD87A_STUDIO}="1"
+ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="800[67]", ATTRS{product}=="Numpad", ENV{KD87A_STUDIO}="1"
+ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="800[67]", ATTRS{product}=="Numpad.", ENV{KD87A_STUDIO}="1"
+ENV{KD87A_STUDIO}=="1", ATTRS{bInterfaceNumber}=="0[23]", TAG+="uaccess"
+LABEL="kd87a_end"
