@@ -36,9 +36,14 @@ fn install_command(dir: Option<&Path>) -> String {
     }
 }
 pub fn installed() -> bool {
-    std::fs::read(Path::new("/etc/udev/rules.d").join(NAME))
-        .ok()
-        .as_deref()
+    [
+        "/etc/udev/rules.d",
+        "/run/udev/rules.d",
+        "/usr/lib/udev/rules.d",
+    ]
+    .iter()
+    .find_map(|dir| std::fs::read(Path::new(dir).join(NAME)).ok())
+    .as_deref()
         == Some(RULE.as_bytes())
 }
 impl AccessDenied {

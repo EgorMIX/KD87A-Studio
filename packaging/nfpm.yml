@@ -1,0 +1,37 @@
+name: kd87a-studio
+arch: ${PACKAGE_ARCH}
+platform: linux
+version: ${PACKAGE_VERSION}
+release: 1
+maintainer: EgorMIX <54325822+EgorMIX@users.noreply.github.com>
+homepage: https://github.com/EgorMIX/KD87A-Studio
+description: Native GTK 4 configurator for the Dark Project KD87A keyboard and detachable numpad.
+contents:
+  - src: target/release/kd87a-studio
+    dst: /usr/bin/kd87a-studio
+    file_info:
+      mode: 0755
+  - src: packaging/kd87a-studio.desktop
+    dst: /usr/share/applications/io.darkproject.KD87AStudio.desktop
+  - src: assets/io.darkproject.KD87AStudio.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/io.darkproject.KD87AStudio.svg
+  - src: 70-kd87a-studio.rules
+    dst: /usr/lib/udev/rules.d/70-kd87a-studio.rules
+  - src: README.txt
+    dst: /usr/share/doc/kd87a-studio/README.txt
+overrides:
+  deb:
+    depends:
+      - libgtk-4-1 (>= 4.10)
+      - libudev1
+      - libc6 (>= 2.39)
+  rpm:
+    depends:
+      - gtk4 >= 4.10
+      - libudev.so.1()(64bit)
+      - glibc >= 2.39
+  archlinux:
+    depends:
+      - gtk4>=4.10
+      - systemd-libs
+      - glibc>=2.39

@@ -21,7 +21,7 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
 
@@ -49,13 +49,63 @@ jobs:
           install -m644 70-kd87a-studio.rules README.md README.txt "dist/${bundle}/"
           install -m644 assets/io.darkproject.KD87AStudio.svg "dist/${bundle}/assets/"
           tar -C dist -czf "dist/${bundle}.tar.gz" "${bundle}"
+          PACKAGE_VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          export PACKAGE_VERSION
+          case "$ARCH" in
+            x86_64) export PACKAGE_ARCH=amd64; nfpm_arch=x86_64; digest=cafb544650cb0305d1b164fc0ab261eb77a81af324e18011282d326b326d20fb ;;
+            aarch64) export PACKAGE_ARCH=arm64; nfpm_arch=arm64; digest=e4365707dedfda6e089f597dcdab9497beea80accb2c2704be18981e4a4d9b9b ;;
+            *) exit 1 ;;
+          esac
+          curl -fsSL --retry 3 "https://github.com/goreleaser/nfpm/releases/download/v2.43.4/nfpm_2.43.4_Linux_${nfpm_arch}.tar.gz" -o "$RUNNER_TEMP/nfpm.tar.gz"
+          echo "$digest  $RUNNER_TEMP/nfpm.tar.gz" | sha256sum --check
+          tar -xf "$RUNNER_TEMP/nfpm.tar.gz" -C "$RUNNER_TEMP" nfpm
+          for format in deb rpm archlinux; do
+            "$RUNNER_TEMP/nfpm" package -f packaging/nfpm.yml -p "$format" -t dist/
+          done
+          sudo apt-get install -y --no-install-recommends ./dist/*.deb
+          dpkg-query -L kd87a-studio
+          test -x /usr/bin/kd87a-studio
           cd dist
-          sha256sum "${bundle}.tar.gz" > "${bundle}.tar.gz.sha256"
+          sha256sum *.tar.gz *.deb *.rpm *.pkg.tar.zst > "SHA256SUMS-${ARCH}.txt"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: KD87A-Studio-linux-${{ matrix.arch }}
           path: |
             dist/*.tar.gz
-            dist/*.sha256
+            dist/*.deb
+            dist/*.rpm
+            dist/*.pkg.tar.zst
+            dist/SHA256SUMS-*.txt
           if-no-files-found: error
+
+  release:
+    name: Publish new package version
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency: publish-linux-release
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: KD87A-Studio-linux-*
+          path: packages
+          merge-multiple: true
+      - name: Publish packages once per Cargo version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd packages
+          sha256sum --check SHA256SUMS-*.txt
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("../Cargo.toml", "rb"))["package"]["version"])')
+          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release v$version already exists."
+            exit 0
+          fi
+          gh release create "v$version" ./* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "KD87A Studio $version" --notes "Пакеты Linux для x86_64 и ARM64. Для Ubuntu выберите .deb, для Fedora — .rpm, для Arch Linux и CachyOS — .pkg.tar.zst."

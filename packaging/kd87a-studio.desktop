@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=KD87A Studio
+Comment=Configure the Dark Project KD87A keyboard and numpad
+Comment[ru]=Настройка клавиатуры Dark Project KD87A и нампада
+Exec=kd87a-studio
+Icon=io.darkproject.KD87AStudio
+Terminal=false
+Categories=Settings;HardwareSettings;
+StartupWMClass=io.darkproject.KD87AStudio
