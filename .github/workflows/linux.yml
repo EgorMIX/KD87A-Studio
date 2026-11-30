@@ -1,0 +1,61 @@
+name: Linux builds
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Linux ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install GTK and HID build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libgtk-4-dev libudev-dev libglib2.0-bin xvfb xauth
+
+      - name: Select stable Rust
+        run: rustup toolchain install stable --profile minimal
+
+      - name: Run tests
+        run: |
+          cargo +stable test --release --locked
+          xvfb-run -a env GDK_BACKEND=x11 GSK_RENDERER=cairo cargo +stable test --release --locked -- --ignored --exact screen_preview_tests::animated_picture_changes_texture
+
+      - name: Build and package
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          cargo +stable build --release --locked
+          bundle="KD87A-Studio-linux-${ARCH}"
+          mkdir -p "dist/${bundle}/assets"
+          install -m755 target/release/kd87a-studio install-menu.sh "dist/${bundle}/"
+          install -m644 70-kd87a-studio.rules README.md README.txt "dist/${bundle}/"
+          install -m644 assets/io.darkproject.KD87AStudio.svg "dist/${bundle}/assets/"
+          tar -C dist -czf "dist/${bundle}.tar.gz" "${bundle}"
+          cd dist
+          sha256sum "${bundle}.tar.gz" > "${bundle}.tar.gz.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KD87A-Studio-linux-${{ matrix.arch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256
+          if-no-files-found: error
