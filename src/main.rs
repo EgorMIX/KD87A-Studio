@@ -4,6 +4,7 @@ mod music;
 mod preview;
 mod profile;
 use preview::View;
+mod update;
 mod usb;
 use anyhow::{Context, Result};
 use gtk::{
@@ -159,6 +160,10 @@ enum Event {
 type A = Rc<App>;
 fn main() {
     let args: Vec<_> = std::env::args().collect();
+    if args.iter().any(|a| a == "--version") {
+        println!("KD87A Studio {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     if args.iter().any(|a| a == "--probe" || a == "--list") {
         let result = (|| -> Result<()> {
             let ds = usb::devices()?;
@@ -254,6 +259,13 @@ fn build(app: &Application) {
         b.add_css_class("nav");
         rail.append(b)
     }
+    let updates = Button::with_label("Обновления");
+    updates.add_css_class("nav");
+    updates.set_tooltip_text(Some(concat!(
+        "Проверить обновления · v",
+        env!("CARGO_PKG_VERSION")
+    )));
+    rail.append(&updates);
     let main = col(19);
     main.add_css_class("main");
     main.set_hexpand(true);
@@ -387,6 +399,7 @@ fn build(app: &Application) {
     a.render();
     a.w.present();
     a.monitor();
+    update::setup(&a.w, &updates);
     if !a.ed.borrow().autosave_blocked
         && usb::devices().is_ok_and(|ds| ds.iter().filter(|d| d.model == "kb").count() == 1)
     {

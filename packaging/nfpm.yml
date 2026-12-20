@@ -22,16 +22,19 @@ contents:
 overrides:
   deb:
     depends:
+      - curl
       - libgtk-4-1 (>= 4.10)
       - libudev1
       - libc6 (>= 2.39)
   rpm:
     depends:
+      - curl
       - gtk4 >= 4.10
       - libudev.so.1()(64bit)
       - glibc >= 2.39
   archlinux:
     depends:
+      - curl
       - gtk4>=4.10
       - systemd-libs
       - glibc>=2.39

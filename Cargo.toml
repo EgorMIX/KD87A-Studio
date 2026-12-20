@@ -1,9 +1,10 @@
 [package]
 name = "kd87a-studio"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 
 [dependencies]
+semver = "1"
 gif = "0.14"
 gtk = { package = "gtk4", version = "0.10", features = ["v4_10"] }
 hidapi = { version = "2.6", default-features = false, features = ["linux-native"] }
