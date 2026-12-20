@@ -127,20 +127,24 @@ impl Session {
         b[8..10].copy_from_slice(&n.to_le_bytes());
         self.send(&b)?;
         if ack {
-            thread::sleep(Duration::from_millis(35));
-            let a = self.recv()?;
-            ensure!(
-                a[0] == 4 && a[1] == c && a[3] == 1,
-                "Команда {c:02X} не подтверждена ({:02X?})",
-                &a[..4]
-            )
+            self.ack(c)?;
         }
+        Ok(())
+    }
+    fn ack(&self, c: u8) -> Result<()> {
+        thread::sleep(Duration::from_millis(35));
+        let a = self.recv()?;
+        ensure!(
+            a[0] == 4 && a[1] == c && a[3] == 1,
+            "Команда {c:02X} не подтверждена ({:02X?})",
+            &a[..4]
+        );
         Ok(())
     }
     fn table(&self, c: u8, data: &[u8], start: u8, finish: bool) -> Result<()> {
         self.cmd(start, 0, 0, true)?;
         self.cmd(c, (data.len() / 64) as u16, 0, true)?;
-        for p in data.chunks_exact(64) {
+        for p in data.as_chunks::<64>().0 {
             self.send(p)?
         }
         self.cmd(2, 0, 0, true)?;
@@ -189,7 +193,15 @@ impl Session {
     // The KD87A rejects the next F5 with FF until the previous read is
     // closed with 02, as in the vendor's read path at 0x42c205.
     pub fn led_frame(&self) -> Result<Map<String>> {
-        self.cmd(245, 9, 0, true)?;
+        self.cmd(245, 9, 0, false)?;
+        let result = self.ack(245).and_then(|_| self.read_led_data());
+        // Close the read even when the data was short or failed validation.
+        let close = self.cmd(2, 0, 0, true);
+        let frame = result?;
+        close?;
+        Ok(frame)
+    }
+    fn read_led_data(&self) -> Result<Map<String>> {
         let mut buf = Vec::new();
         for _ in 0..9 {
             thread::sleep(Duration::from_millis(5));
@@ -209,7 +221,6 @@ impl Session {
                 ),
             );
         }
-        self.cmd(2, 0, 0, true)?;
         Ok(result)
     }
     pub fn macros(&self, map: &Map<Vec<Tap>>) -> Result<()> {
@@ -229,14 +240,18 @@ impl Session {
         // DeviceDriver 1.0.2.1 (0x424c12): the time payload itself requires
         // a GET_FEATURE handshake before the final SAVE command.
         thread::sleep(Duration::from_millis(35));
-        let confirmation = self.recv().context("Чтение подтверждения пакета времени")?;
+        let response = self.recv().context("Чтение ответа на пакет времени");
+        let close = self
+            .cmd(2, 0, 0, true)
+            .context("Завершение синхронизации часов");
+        // An echo confirms transport only. This firmware exposes no RTC readback.
+        let confirmation = response?;
         ensure!(
             confirmation == packet || (confirmation[..3] == packet[..3] && confirmation[3] == 1),
             "Клавиатура не подтвердила пакет времени ({:02X?})",
             &confirmation[..5]
         );
-        self.cmd(2, 0, 0, true)
-            .context("Завершение синхронизации часов")
+        close
     }
     pub fn screen(&self, slot: u8, data: &[u8], progress: impl Fn(u8)) -> Result<()> {
         ensure!(self.device.model == "kb" && (1..=2).contains(&slot));
@@ -250,7 +265,7 @@ impl Session {
         self.probe()?;
         self.cmd(114, n as u16, slot, true)?;
         let mut packet = [0; 4097];
-        for (i, b) in data.chunks_exact(4096).enumerate() {
+        for (i, b) in data.as_chunks::<4096>().0.iter().enumerate() {
             packet[1..].copy_from_slice(b);
             ensure!(bulk.write(&packet)? == 4097, "Неполная запись");
             ensure!(
@@ -264,7 +279,7 @@ impl Session {
     }
     pub fn live(&self, frame: &[u8; 512]) -> Result<()> {
         self.cmd(32, 8, 0, false)?;
-        for c in frame.chunks_exact(64) {
+        for c in frame.as_chunks::<64>().0 {
             self.send(c)?
         }
         self.cmd(2, 0, 0, false)
@@ -311,6 +326,10 @@ fn custom_lighting_mode() -> [u8; 64] {
 }
 
 pub fn bank(map: &Map<Vec<Tap>>) -> Result<Vec<u8>> {
+    ensure!(
+        map.values().map(Vec::len).sum::<usize>() <= 168,
+        "Превышен лимит 168 нажатий"
+    );
     let mut b = vec![0; 400];
     if let Some(&last) = map.keys().last() {
         ensure!(last < 100);
@@ -333,7 +352,10 @@ pub fn bank(map: &Map<Vec<Tap>>) -> Result<Vec<u8>> {
         }
     }
     let n = (b.len().div_ceil(64) + 1) * 64;
-    ensure!(n <= 3584, "Банк заполнен");
+    ensure!(
+        n <= 3584,
+        "Банк макросов переполнен. Удалите часть нажатий или освободите слоты."
+    );
     b.resize(n, 0);
     b[n - 2..].copy_from_slice(&[170, 85]);
     Ok(b)
@@ -505,6 +527,21 @@ mod tests {
         assert_eq!(super::custom_lighting_mode(), expected);
     }
     use super::*;
+    #[test]
+    fn macro_capacity_includes_per_slot_headers() {
+        let tap = Tap { code: 4, ms: 50 };
+        let mut map = Map::new();
+        map.insert(0, vec![tap.clone(); 168]);
+        assert!(bank(&map).is_ok());
+        map.insert(0, vec![tap.clone(); 70]);
+        for id in 1..100 {
+            map.insert(id, vec![tap.clone()]);
+        }
+        map.get_mut(&0).unwrap().pop();
+        assert!(bank(&map).is_err());
+        map.insert(0, vec![tap; 46]);
+        assert_eq!(bank(&map).unwrap().len(), 3584);
+    }
     #[test]
     fn macro_offsets_include_sparse_slots_and_delays() {
         let mut m = Map::new();

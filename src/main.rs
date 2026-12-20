@@ -74,12 +74,14 @@ fn screen_preview(data: &[u8]) -> gtk::Picture {
     let mut ends = Vec::with_capacity(count);
     let mut duration = 0i64;
     for (index, frame) in data[256..]
-        .chunks_exact(240 * 135 * 2)
+        .as_chunks::<{ 240 * 135 * 2 }>()
+        .0
+        .iter()
         .take(count)
         .enumerate()
     {
         let mut rgb = Vec::with_capacity(240 * 135 * 3);
-        for pair in frame.chunks_exact(2) {
+        for pair in frame.as_chunks::<2>().0 {
             let pixel = u16::from_le_bytes([pair[0], pair[1]]);
             let r = (pixel >> 11) as u8;
             let g = ((pixel >> 5) & 63) as u8;
@@ -127,6 +129,7 @@ struct Editor {
     screen_slot: u8,
     image: Option<(PathBuf, Arc<Vec<u8>>)>,
     preparing_image: bool,
+    autosave_blocked: bool,
     device: Option<usb::Device>,
 }
 struct App {
@@ -289,6 +292,7 @@ fn build(app: &Application) {
         screen_slot: 1,
         image: None,
         preparing_image: false,
+        autosave_blocked: false,
         device: None,
     };
     let a = Rc::new(App {
@@ -383,7 +387,9 @@ fn build(app: &Application) {
     a.render();
     a.w.present();
     a.monitor();
-    if usb::devices().is_ok_and(|ds| ds.iter().filter(|d| d.model == "kb").count() == 1) {
+    if !a.ed.borrow().autosave_blocked
+        && usb::devices().is_ok_and(|ds| ds.iter().filter(|d| d.model == "kb").count() == 1)
+    {
         a.connect();
     }
 }
@@ -401,15 +407,24 @@ impl App {
         self.view.set(View::Effect);
         self.hit.set(None);
         let path = path(m);
-        let p = if path.exists() {
-            read(&path, m).unwrap_or_else(|e| {
-                self.error(e);
-                Profile::default()
-            })
-        } else {
-            Profile::default()
+        let (p, blocked) = match read(&path, m) {
+            Ok(profile) => (profile, false),
+            Err(err)
+                if err
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                (Profile::default(), false)
+            }
+            Err(err) => {
+                self.error(format!(
+                    "Ошибка профиля: {err}. Автосохранение отключено. Используйте экспорт."
+                ));
+                (Profile::default(), true)
+            }
         };
         let mut e = self.ed.borrow_mut();
+        e.autosave_blocked = blocked;
         e.model = m.into();
         e.p = p;
         e.device = None;
@@ -419,12 +434,18 @@ impl App {
             e.page = 0
         }
         self.connection.set_label("Подключить USB");
-        if !self.status.has_css_class("error") {
+        if !blocked {
             self.msg("Локальный профиль · устройство не подключено")
         }
     }
     fn persist(&self) {
         let e = self.ed.borrow();
+        if e.autosave_blocked {
+            self.error(
+                "Исходный профиль не прочитан. Сохраните изменения через экспорт в другой файл.",
+            );
+            return;
+        }
         match save(&path(&e.model), &e.model, &e.p) {
             Ok(_) => self.msg("Изменения сохранены в локальном профиле"),
             Err(err) => self.error(err),
@@ -606,8 +627,7 @@ impl App {
                     match r {
                         Ok(colors) => {
                             if let Some(colors) = colors {
-                                a.ed.borrow_mut().p.colors = colors;
-                                a.persist()
+                                a.offer_snapshot(colors);
                             }
                             a.connection.set_label("Отключить USB");
                             a.msg(done)
@@ -628,6 +648,24 @@ impl App {
                     a.render();
                     glib::ControlFlow::Break
                 }
+            }
+        });
+    }
+    fn offer_snapshot(self: &A, colors: Map<String>) {
+        let dialog = gtk::AlertDialog::builder()
+            .message("Заменить локальную палитру снимком подсветки?")
+            .detail("Снимок содержит один кадр текущего эффекта с поправкой яркости клавиатуры. Сохранение заменит все цвета в профиле.")
+            .buttons(["Отмена", "Заменить палитру"])
+            .cancel_button(0)
+            .default_button(0)
+            .build();
+        let app = self.clone();
+        dialog.choose(Some(&self.w), gio::Cancellable::NONE, move |result| {
+            if matches!(result, Ok(1)) {
+                app.ed.borrow_mut().p.colors = colors;
+                app.show_view(View::Palette);
+                app.persist();
+                app.render();
             }
         });
     }
@@ -1133,8 +1171,11 @@ impl App {
         ));
         r.append(&fill);
         r.append(&spacer());
-        self.apply(&r, "Считать", None, |a| {
-            a.job(|s, _| Ok(Some(s.led_frame()?)), "Палитра считана")
+        self.apply(&r, "Снять кадр", None, |a| {
+            a.job(
+                |s, _| Ok(Some(s.led_frame()?)),
+                "Снимок текущей подсветки получен",
+            )
         });
         self.apply(
             &r,
@@ -1230,7 +1271,9 @@ impl App {
             move |s, tx| {
                 music::play(s, &path, &keys, color(&rgb)?, &stop, |frame| {
                     let colors = frame
-                        .chunks_exact(4)
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
                         .take(keys.len())
                         .map(|c| (c[0], format!("#{:02x}{:02x}{:02x}", c[1], c[2], c[3])))
                         .collect();
@@ -1257,6 +1300,9 @@ impl App {
         drop(e);
         let names = self.targets();
         let panel = card();
+        if let Err(err) = usb::bank(&self.ed.borrow().p.macros) {
+            panel.append(&label(&err.to_string(), "error"));
+        }
         let r = row(10);
         let slots = (1..=100).map(|i| format!("Макрос {i}")).collect::<Vec<_>>();
         let select = combo(slots.iter().map(String::as_str), id.into());
@@ -1268,6 +1314,10 @@ impl App {
             Some("банк макросов"),
             |a| {
                 let m = a.ed.borrow().p.macros.clone();
+                if let Err(err) = usb::bank(&m) {
+                    a.error(err);
+                    return;
+                }
                 a.job(
                     move |s, _| {
                         s.macros(&m)?;
@@ -1310,14 +1360,16 @@ impl App {
         let a = self.clone();
         r.append(&btn("Добавить нажатие", move || {
             let mut e = a.ed.borrow_mut();
-            if e.p.macros.values().map(Vec::len).sum::<usize>() >= 168 {
-                a.error("Банк заполнен");
-                return;
-            }
-            e.p.macros.entry(id).or_default().push(Tap {
+            let mut next = e.p.macros.clone();
+            next.entry(id).or_default().push(Tap {
                 code: codes[c.selected() as usize],
                 ms: pause.value_as_int() as u16,
             });
+            if let Err(err) = usb::bank(&next) {
+                a.error(err);
+                return;
+            }
+            e.p.macros = next;
             drop(e);
             a.persist();
             a.render()
@@ -1419,19 +1471,41 @@ impl App {
         p.append(&r);
         self.body.append(&p);
         let r = row(10);
-        r.append(&label("Часы устройства", "section"));
+        r.append(&label("Время компьютера", "section"));
+        let clock = label("", "keybadge");
+        let update = |label: &Label| {
+            label.set_text(
+                &chrono::Local::now()
+                    .format("%d.%m.%Y  %H:%M:%S")
+                    .to_string(),
+            )
+        };
+        update(&clock);
+        let weak_clock = clock.downgrade();
+        glib::timeout_add_local(Duration::from_millis(250), move || {
+            let Some(label) = weak_clock.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            update(&label);
+            glib::ControlFlow::Continue
+        });
+        r.append(&clock);
         r.append(&spacer());
-        self.apply(&r, "Синхронизировать", None, |a| {
+        self.apply(&r, "Отправить время", None, |a| {
             let slot = a.ed.borrow().screen_slot;
             a.job(
                 move |s, _| {
                     s.clock(slot)?;
                     Ok(None)
                 },
-                "Местное время отправлено на клавиатуру",
+                "Время отправлено. Сверьте дату и ход секунд на дисплее с часами компьютера.",
             )
         });
         self.body.append(&r);
+        self.body.append(&label(
+            "Клавиатура не сообщает показания часов по USB. Для повтора нажмите «Отправить время».",
+            "muted",
+        ));
         let a = self.clone();
         select.connect_selected_notify(move |b| {
             a.ed.borrow_mut().screen_slot = b.selected() as u8 + 1
